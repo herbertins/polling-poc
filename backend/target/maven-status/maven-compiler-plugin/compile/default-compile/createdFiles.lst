@@ -1,0 +1,5 @@
+com/poc/contratos/model/Contrato.class
+com/poc/contratos/controller/ContratosController.class
+com/poc/contratos/service/ContratosService.class
+com/poc/contratos/model/PagedResponse.class
+com/poc/contratos/ContratosApplication.class

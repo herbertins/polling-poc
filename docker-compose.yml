@@ -1,0 +1,176 @@
+version: '3.8'
+
+services:
+  # Backend Spring Boot
+  backend:
+    build: ./backend
+    container_name: poc-backend
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_REDIS_HOST=redis
+      - SPRING_REDIS_PORT=6379
+      - SPRING_RABBITMQ_HOST=rabbitmq
+      - SPRING_RABBITMQ_PORT=5672
+      - SPRING_RABBITMQ_USERNAME=poc
+      - SPRING_RABBITMQ_PASSWORD=poc123
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/contratos
+      - SPRING_DATASOURCE_USERNAME=poc
+      - SPRING_DATASOURCE_PASSWORD=poc123
+    depends_on:
+      - redis
+      - rabbitmq
+      - postgres
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Frontend nginx + JavaScript
+  frontend:
+    build: ./frontend
+    container_name: poc-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - poc-network
+
+  # Redis para Read Model e Cache
+  redis:
+    image: redis:7-alpine
+    container_name: poc-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # RabbitMQ para Message Queue
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: poc-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      - RABBITMQ_DEFAULT_USER=poc
+      - RABBITMQ_DEFAULT_PASS=poc123
+      - RABBITMQ_DEFAULT_VHOST=/
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Serviço Externo de Saldos
+  saldos-service:
+    build: ./external-service
+    container_name: poc-saldos-service
+    ports:
+      - "8090:8090"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres-saldos:5432/poc_saldos
+      - SPRING_DATASOURCE_USERNAME=poc
+      - SPRING_DATASOURCE_PASSWORD=pocpassword
+      - SPRING_DATA_REDIS_HOST=redis
+      - SPRING_DATA_REDIS_PORT=6379
+    depends_on:
+      - redis
+      - postgres-saldos
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8090/api/v1/saldos/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # PostgreSQL para dados persistentes (serviço principal)
+  postgres:
+    image: postgres:15
+    container_name: poc-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=contratos
+      - POSTGRES_USER=poc
+      - POSTGRES_PASSWORD=poc123
+      - POSTGRES_INITDB_ARGS=--encoding=UTF-8
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U poc -d contratos"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # PostgreSQL para serviço de saldos (banco separado)
+  postgres-saldos:
+    image: postgres:15
+    container_name: poc-postgres-saldos
+    ports:
+      - "5433:5432"
+    environment:
+      - POSTGRES_DB=poc_saldos
+      - POSTGRES_USER=poc
+      - POSTGRES_PASSWORD=pocpassword
+      - POSTGRES_INITDB_ARGS=--encoding=UTF-8
+    volumes:
+      - postgres_saldos_data:/var/lib/postgresql/data
+      - ./external-service/src/main/resources/init-saldos.sql:/docker-entrypoint-initdb.d/init-saldos.sql
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U poc -d poc_saldos"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Nginx como API Gateway
+  nginx:
+    image: nginx:alpine
+    container_name: poc-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - poc-network
+
+volumes:
+  redis_data:
+    driver: local
+  rabbitmq_data:
+    driver: local
+  postgres_data:
+    driver: local
+  postgres_saldos_data:
+    driver: local
+
+networks:
+  poc-network:
+    driver: bridge
