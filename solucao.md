@@ -1,6 +1,4 @@
-Se fosse minha responsabilidade entregar isso com SLA de 8 s, alto volume e mínimo atrito operacional, eu escolheria — sem titubear — o seguinte combo:
 
-Minha escolha
 
 CQRS com Read Model quente (DynamoDB + Redis) + atualização em background (SWR) + push gerenciado (AWS AppSync Subscriptions) com fallback para Polling + orquestração com Step Functions e fila SQS.
 
